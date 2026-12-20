@@ -6,7 +6,8 @@
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
   <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
   <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
-  <application android:label="Vipin's Live Voice" android:theme="@android:style/Theme.Material.NoActionBar">
+  <application android:label="Professors Live Voice" android:icon="@mipmap/ic_launcher"
+      android:roundIcon="@mipmap/ic_launcher" android:theme="@android:style/Theme.Material.NoActionBar">
     <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="portrait" android:launchMode="singleTop"
         android:configChanges="orientation|screenSize|uiMode|keyboard|keyboardHidden|fontScale">
       <intent-filter>

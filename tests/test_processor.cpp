@@ -24,5 +24,8 @@ int main() {
   std::vector<short> wav(2000); int got = p.ring.read(wav.data(), 2000), top = 0;
   for (int i = 0; i < got; ++i) top = std::max(top, std::abs(int(wav[i])));
   check(got == 1000 && top > 8000, "recording ignores mute and speaker volume");
+  p.recording = false; p.tone = true; p.mute = true; p.outPeak = 0;
+  p.process(in.data(), 1000, out.data(), 1000, 2);
+  check(p.outPeak > .09f && p.outPeak < .11f, "test beep is audible even when muted");
   return fails;
 }

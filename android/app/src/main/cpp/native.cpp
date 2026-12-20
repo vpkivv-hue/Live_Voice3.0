@@ -1,5 +1,6 @@
 #include <jni.h>
 #include <oboe/Oboe.h>
+#include <cstdio>
 #include <memory>
 #include <string>
 #include "processor.hpp"
@@ -16,6 +17,7 @@ struct Duplex : oboe::FullDuplexStream, oboe::AudioStreamErrorCallback {
   void onErrorAfterClose(oboe::AudioStream*, oboe::Result) override { failed = true; }
 };
 static std::shared_ptr<Duplex> g;
+static char g_info[240] = "";
 
 static void stopAll() {
   if (!g) return;
@@ -55,6 +57,10 @@ static std::string startAll(int inId, int outId, bool low) {
   d->out->setBufferSizeInFrames(d->out->getFramesPerBurst() * (low ? 2 : 8));
   d->proc = std::make_unique<vlv::Processor>(d->out->getSampleRate());
   d->setInputStream(d->in.get()); d->setOutputStream(d->out.get()); // works in all Oboe versions
+  std::snprintf(g_info, sizeof g_info, "out id=%d api=%d perf=%d share=%d rate=%d | in id=%d api=%d perf=%d rate=%d",
+    d->out->getDeviceId(), int(d->out->getAudioApi()), int(d->out->getPerformanceMode()),
+    int(d->out->getSharingMode()), d->out->getSampleRate(), d->in->getDeviceId(),
+    int(d->in->getAudioApi()), int(d->in->getPerformanceMode()), d->in->getSampleRate());
   d->setNumInputBurstsCushion(low ? 0 : 1);
   d->started = true;
   if (d->start() != oboe::Result::OK) { stopAll(); return "Audio could not start."; }
@@ -82,8 +88,10 @@ FN(jint, drain)(JNIEnv* e, jobject, jshortArray a) {
   int n = g->proc->ring.read(tmp, std::min<int>(e->GetArrayLength(a), 8192));
   e->SetShortArrayRegion(a, 0, n, tmp); return n;
 }
+FN(jstring, info)(JNIEnv* e, jobject) { return e->NewStringUTF(g ? g_info : ""); }
+FN(void, tone)(JNIEnv*, jobject, jboolean on) { if (g && g->proc) g->proc->tone = on; }
 FN(jfloatArray, stats)(JNIEnv* e, jobject) {
-  float s[7] = {};
+  float s[8] = {};
   if (g && g->proc) {
     auto state = g->out->getState();
     bool run = !g->failed && (state == oboe::StreamState::Starting || state == oboe::StreamState::Started)
@@ -91,7 +99,7 @@ FN(jfloatArray, stats)(JNIEnv* e, jobject) {
     auto a = g->out->calculateLatencyMillis(); auto x = g->out->getXRunCount();
     s[0] = g->proc->inPeak.exchange(0); s[1] = g->proc->outPeak.exchange(0); s[2] = run;
     s[3] = g->out->getSampleRate(); s[4] = a ? a.value() : -1;
-    s[5] = x ? x.value() : -1; s[6] = g->out->getBufferSizeInFrames();
+    s[5] = x ? x.value() : -1; s[6] = g->out->getBufferSizeInFrames(); s[7] = g->proc->notchTotal.load();
   }
-  auto arr = e->NewFloatArray(7); e->SetFloatArrayRegion(arr, 0, 7, s); return arr;
+  auto arr = e->NewFloatArray(8); e->SetFloatArrayRegion(arr, 0, 8, s); return arr;
 }

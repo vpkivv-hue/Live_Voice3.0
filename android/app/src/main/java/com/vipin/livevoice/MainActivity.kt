@@ -7,6 +7,8 @@ import android.os.Build
 import android.hardware.usb.UsbManager
 import android.media.*
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -28,6 +30,8 @@ object NativeAudio {
     external fun set(values: FloatArray, mute: Boolean)
     external fun stats(): FloatArray
     external fun record(on: Boolean)
+    external fun info(): String
+    external fun tone(on: Boolean)
     external fun drain(out: ShortArray): Int
 }
 
@@ -79,6 +83,35 @@ class MainActivity : ComponentActivity() {
     private var mute by mutableStateOf(false)
     private var low by mutableStateOf(true)
     private var karaoke by mutableStateOf(false)
+    private var ringMsg by mutableStateOf("")
+    private var ringing = false
+    private var ringBase = 0
+    private val ui = Handler(Looper.getMainLooper())
+    private val ringTick = object : Runnable {
+        override fun run() {
+            if (!ringing) return
+            val n = NativeAudio.stats().getOrElse(7) { 0f }.toInt()
+            if (!on || n > ringBase || v[1] >= -6f) {
+                ringing = false
+                val safe = maxOf(v[1] - 4f, -40f)
+                change(1, safe)
+                ringMsg = "Room test done. Safe volume set to ${safe.toInt()} dB. Howl tones filtered: ${n - ringBase}."
+            } else {
+                change(1, v[1] + 1f)
+                ui.postDelayed(this, 1000)
+            }
+        }
+    }
+
+    private fun startRing() {
+        if (!on || ringing) return
+        change(21, 1f)
+        ringBase = NativeAudio.stats().getOrElse(7) { 0f }.toInt()
+        change(1, -40f)
+        ringing = true
+        ringMsg = "Room test running: keep the mic where you will teach and stay silent."
+        ui.postDelayed(ringTick, 1000)
+    }
     private var preset by mutableStateOf("Classroom Clear")
     private var status by mutableStateOf("Connect the USB receiver and wired speaker.")
     private val v = mutableStateListOf(0f, -20f, 1f, 90f, 1f, -50f, 1f, 1f, -20f, 4f,
@@ -167,7 +200,9 @@ class MainActivity : ComponentActivity() {
             stopMic("Audio is busy. End the call and retry."); return
         }
         recorder.stop()
-        val error = NativeAudio.start(i.id, o.id, low)
+        // Bluetooth cannot do low-latency streams reliably: use the plain shared path for it.
+        val btOut = o.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || o.type in btIn || o.type == BLE_SPEAKER
+        val error = NativeAudio.start(i.id, o.id, low && !btOut)
         if (error.isNotEmpty()) { stopMic(error); return }
         on = true
         status = "LIVE  mic: ${label(i)}  >  ${label(o)}" +
@@ -245,7 +280,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         Column(Modifier.safeDrawingPadding().padding(16.dp)) {
-            Text("VIPIN'S LIVE VOICE", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("PROFESSORS LIVE VOICE", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Text("PROFESSIONAL AUDIO STUDIO", color = MaterialTheme.colorScheme.primary)
             Text(status)
             TabRow(selectedTabIndex = tab) {
@@ -275,6 +310,8 @@ class MainActivity : ComponentActivity() {
             Text(if (recorder.active) "STOP RECORDING" else "RECORD VOICE")
         }
         if (recorder.message.isNotEmpty()) Text(recorder.message)
+        OutlinedButton({ startRing() }, Modifier.fillMaxWidth(), enabled = on && !karaoke) { Text("ROOM TEST (find safe volume)") }
+        if (ringMsg.isNotEmpty()) Text(ringMsg)
         Control("Output volume (dB)", 1, -40f..0f)
         Control("Mic gain (dB)", 0, -12f..24f)
         Meter("Input level", s[0])
@@ -335,6 +372,11 @@ class MainActivity : ComponentActivity() {
         Picker("Input", inputs, inDev) { inDev = it }
         Picker("Output", outputs, outDev) { outDev = it }
         OutlinedButton({ refresh() }) { Text("Refresh devices") }
+        OutlinedButton({
+            NativeAudio.tone(true)
+            ui.postDelayed({ NativeAudio.tone(false) }, 1500)
+        }, enabled = on) { Text("TEST OUTPUT (beep)") }
+        if (on) Text(NativeAudio.info())
         Toggle("Low latency (off = stable)", low) { low = it; if (on) startMic() }
         val usb = getSystemService(UsbManager::class.java).deviceList.values
             .joinToString { it.productName ?: "${it.vendorId}:${it.productId}" }

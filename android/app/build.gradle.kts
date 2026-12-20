@@ -10,8 +10,8 @@ android {
         applicationId = "com.vipin.livevoice"
         minSdk = 27
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 2
+        versionName = "0.2"
         externalNativeBuild { cmake { arguments += "-DANDROID_STL=c++_shared" } }
     }
     externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt") } }

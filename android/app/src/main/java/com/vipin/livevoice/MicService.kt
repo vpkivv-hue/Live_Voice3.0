@@ -20,7 +20,7 @@ class MicService : Service() {
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
         val note = Notification.Builder(this, "mic")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("Vipin's Live Voice is LIVE")
+            .setContentTitle("Professors Live Voice is LIVE")
             .setContentIntent(open)
             .addAction(Notification.Action.Builder(null, "STOP MIC", stop).build())
             .setOngoing(true).build()

@@ -8,7 +8,7 @@ namespace vlv {
 constexpr int kValues = 26; // 20 noise red., 21 feedback, 22 effect, 23 mix, 24 pitch shift, 25 reverb
 class Processor {
 public:
-  explicit Processor(float fs) : engine_(fs), rec_(fs), fx_(fs) {
+  explicit Processor(float fs) : engine_(fs), rec_(fs), fx_(fs), fs_(fs) {
     Params p = classroomClear();
     float d[kValues] = {0,-20,1,p.hpfHz,1,p.gateDb,1,1,p.compDb,p.makeupDb};
     d[23] = 1;
@@ -16,7 +16,8 @@ public:
     update(d);
   }
   std::atomic<float> inPeak{0}, outPeak{0};
-  std::atomic<bool> mute{false}, recording{false};
+  std::atomic<bool> mute{false}, recording{false}, tone{false};
+  std::atomic<int> notchTotal{0};
   Ring ring; // recording: same sound settings, but not affected by speaker volume or mute
   void update(const float* d) {
     for (int i = 0; i < kValues; ++i) v_[i] = std::isfinite(d[i]) ? d[i] : 0.f;
@@ -41,11 +42,16 @@ public:
       engine_.process(tmp, n);
       for (int k = 0; k < n; ++k) {
         float s = mute.load() ? 0.f : tmp[k];
+        if (tone.load()) { // output test beep, 880 Hz, ignores mute and volume
+          tph_ += 2 * kPi * 880 / fs_; if (tph_ > 2 * kPi) tph_ -= 2 * kPi;
+          s = .1f * std::sin(tph_);
+        }
         op = std::max(op, std::fabs(s));
         for (int c = 0; c < ch; ++c) out[(done + k) * ch + c] = s;
       }
       done += n;
     }
+    notchTotal = fx_.notches();
     inPeak = std::max(inPeak.load(), ip); outPeak = std::max(outPeak.load(), op);
   }
 private:
@@ -67,5 +73,6 @@ private:
   std::atomic<float> v_[kValues];
   std::atomic<int> version_{0};
   int seen_ = -1;
+  float fs_, tph_ = 0;
 };
 }

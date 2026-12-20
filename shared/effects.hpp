@@ -13,6 +13,7 @@ public:
   }
   bool nr = false, fb = false, shiftOn = false; // shiftOn: 5 Hz shift, can sound slightly robotic
   float reverb = 0;
+  int notches() const { return total_; } // howl tones found so far
   int mode = 0; // 0 normal, 1 deep, 2 child, 3 robot, 4 echo
   float mix = 1;
   float run(float x) {
@@ -34,6 +35,7 @@ public:
         std::copy(buf_.begin() + N/2, buf_.end(), buf_.begin());
         fill_ = N/2; // 50% overlap: faster detection
       }
+      if (++quiet_ > int(90 * fs_)) { used_ = next_ = 0; quiet_ = 0; } // old notches expire after 90 s
       for (int i = 0; i < used_; ++i) x = notch_[i].run(x);
       duck_ += (1 - duck_) / (1.5f * fs_); // recover over a few seconds
       if (shiftOn) x = shift(x);
@@ -115,7 +117,7 @@ private:
       duck_ = .25f; hits_ = 0; // cut the loop at once (-12 dB)
       for (int i = 0; i < used_; ++i) if (std::abs(bins_[i] - bin) <= 2) return;
       notch_[next_].peak(bin * fs_ / N, -30, 8, fs_); bins_[next_] = bin;
-      next_ = (next_ + 1) % 8; used_ = std::min(used_ + 1, 8);
+      next_ = (next_ + 1) % 8; used_ = std::min(used_ + 1, 8); ++total_; quiet_ = 0;
     }
   }
   // 5 Hz frequency shift (all-pass Hilbert pair): stops a loop building at one pitch.
@@ -136,6 +138,7 @@ private:
   }
   std::array<AllPass, 4> apA_, apB_;
   float duck_ = 1, prev_ = 0, rot_ = 0;
+  int total_ = 0, quiet_ = 0;
   std::array<int, 8> bins_{};
   float fs_, env_ = 0, floor_ = 1, ng_ = 1, phase_ = 0, osc_ = 0;
   int w_ = 0, fill_ = 0, hits_ = 0, last_ = 0, used_ = 0, next_ = 0;

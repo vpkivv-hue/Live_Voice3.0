@@ -16,6 +16,8 @@ int main() {
       if (i >= 48000) { cross += last < 0 && y >= 0; m = std::max(m, std::fabs(y)); } last = y; }
     check(std::abs(std::abs(cross/2.f - 1000) - 5) < 1, "frequency is shifted by 5 Hz");
     check(m > .0008f && m < .0012f, "shift keeps the level"); }
+  { Effects h(48000); h.fb = true; peak(h, .5f, 2);
+    Effects q0(48000); q0.fb = true; check(h.notches() > 0 && q0.notches() == 0, "howl notches are counted"); }
   { Effects r(48000); float tail = 0; r.run(1.f);
     for (int i = 0; i < 4000; ++i) tail += std::fabs(r.run(0.f));
     check(tail == 0.f, "reverb off adds nothing");
