@@ -32,9 +32,32 @@ object NativeAudio {
 }
 
 private val usbIn = setOf(AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET)
+private const val BLE_HEADSET = 26
+private const val BLE_SPEAKER = 27
+private val btIn = setOf(AudioDeviceInfo.TYPE_BLUETOOTH_SCO, BLE_HEADSET)
+private val micIn = usbIn + btIn + setOf(AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_BUILTIN_MIC)
+// Chosen by hand only, never automatically.
+private val manualOut = usbIn + btIn + setOf(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+    AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, BLE_SPEAKER)
+
+private fun label(d: AudioDeviceInfo): String {
+    val kind = when (d.type) {
+        in usbIn -> "USB"
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "Bluetooth"
+        AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "Bluetooth headset, call quality"
+        BLE_HEADSET, BLE_SPEAKER -> "Bluetooth LE"
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "phone speaker"
+        AudioDeviceInfo.TYPE_BUILTIN_MIC -> "phone mic"
+        AudioDeviceInfo.TYPE_WIRED_HEADSET -> "3.5mm headset"
+        else -> "wired"
+    }
+    return "${d.productName} ($kind)"
+}
+
 private val wiredOut = usbIn + setOf(AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
     AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_LINE_ANALOG,
-    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
+    AudioDeviceInfo.TYPE_BLUETOOTH_SCO, BLE_HEADSET, BLE_SPEAKER)
 private val effects = listOf("Normal", "Deep", "Child", "Robot", "Echo")
 private val bands = listOf("31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k")
 
@@ -108,15 +131,17 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun refresh() {
-        inputs = am.getDevices(AudioManager.GET_DEVICES_INPUTS).filter { it.type in usbIn }
+        inputs = am.getDevices(AudioManager.GET_DEVICES_INPUTS).filter { it.type in micIn }
         outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter { it.type in wiredOut }
         val lost = on && (inputs.none { it.id == inDev?.id } || outputs.none { it.id == outDev?.id })
         if (lost) stopMic("Device disconnected. Reconnect and press MIC ON.")
-        inDev = inputs.firstOrNull { it.id == inDev?.id } ?: inputs.firstOrNull()
+        // Automatic choice: USB first, then a 3.5mm headset mic. Phone mic and Bluetooth are chosen by hand.
+        inDev = inputs.firstOrNull { it.id == inDev?.id } ?: inputs.firstOrNull { it.type in usbIn }
+            ?: inputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET }
         // Order: chosen device, then AUX/wired, then the phone speaker. Bluetooth and USB are chosen by hand.
         val speaker = AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
         val wired = outputs.firstOrNull {
-            it.type !in usbIn && it.type != AudioDeviceInfo.TYPE_BLUETOOTH_A2DP && it.type != speaker }
+            it.type !in manualOut }
         val kept = outputs.firstOrNull { it.id == outDev?.id }
         outDev = if (kept == null || (!on && kept.type == speaker && wired != null))
             wired ?: outputs.firstOrNull { it.type == speaker } else kept
@@ -128,8 +153,15 @@ class MainActivity : ComponentActivity() {
         }
         val i = inDev
         val o = outDev
-        if (i == null) { stopMic("USB microphone not detected. The phone mic is never used."); return }
+        if (i == null) { stopMic("No microphone selected. Plug in the USB receiver or a headset, or choose a mic in Devices."); return }
         if (o == null) { stopMic("No output. Plug in AUX, or choose Bluetooth in Devices."); return }
+        if (i.type in btIn) { // Bluetooth earbud mic: Android 12+ and call-quality audio
+            if (Build.VERSION.SDK_INT < 31) { stopMic("Bluetooth mic needs Android 12 or newer."); return }
+            val d = am.availableCommunicationDevices.firstOrNull { it.type == i.type && it.address == i.address }
+            if (d == null || !am.setCommunicationDevice(d)) {
+                stopMic("Android did not give the Bluetooth mic. Reconnect the earbuds and allow Nearby devices."); return
+            }
+        }
         // Karaoke mode takes no audio focus, so YouTube keeps playing.
         if (!karaoke && am.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
             stopMic("Audio is busy. End the call and retry."); return
@@ -138,7 +170,8 @@ class MainActivity : ComponentActivity() {
         val error = NativeAudio.start(i.id, o.id, low)
         if (error.isNotEmpty()) { stopMic(error); return }
         on = true
-        status = if (o.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP) "LIVE on Bluetooth: expect delay" else "LIVE"
+        status = "LIVE  mic: ${label(i)}  >  ${label(o)}" +
+            (if (o.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || i.type in btIn) "  (Bluetooth: expect delay)" else "")
         startForegroundService(Intent(this, MicService::class.java))
         push()
     }
@@ -146,6 +179,7 @@ class MainActivity : ComponentActivity() {
     private fun stopMic(why: String = "Mic off") {
         recorder.stop()
         NativeAudio.stop()
+        if (Build.VERSION.SDK_INT >= 31) am.clearCommunicationDevice()
         am.abandonAudioFocusRequest(focus)
         on = false
         status = why
@@ -180,7 +214,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(saved)
         am.registerAudioDeviceCallback(devices, null)
         loadNames()
-        if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        val want = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= 33) want += Manifest.permission.POST_NOTIFICATIONS
+        if (Build.VERSION.SDK_INT >= 31) want += Manifest.permission.BLUETOOTH_CONNECT
+        if (want.isNotEmpty()) requestPermissions(want.toTypedArray(), 1)
         for (i in v.indices) v[i] = store.getFloat("v$i", v[i])
         v[1] = minOf(v[1], -20f) // always start quietly to avoid feedback
         val colors = darkColorScheme(primary = Color(0xFF4DD0E1), background = Color(0xFF0E1116),
@@ -293,7 +330,8 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun Devices() {
-        Text(if (inputs.isEmpty()) "USB microphone: NOT DETECTED" else "USB microphone: DETECTED")
+        Text(if (inputs.any { it.type in usbIn }) "USB microphone: DETECTED" else "USB microphone: NOT DETECTED")
+        Text("Microphones found: ${inputs.size}   Outputs found: ${outputs.size}")
         Picker("Input", inputs, inDev) { inDev = it }
         Picker("Output", outputs, outDev) { outDev = it }
         OutlinedButton({ refresh() }) { Text("Refresh devices") }
@@ -325,15 +363,7 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun Picker(label: String, list: List<AudioDeviceInfo>, chosen: AudioDeviceInfo?, pick: (AudioDeviceInfo) -> Unit) {
         var open by remember { mutableStateOf(false) }
-        fun name(d: AudioDeviceInfo): String {
-            val kind = when (d.type) {
-                in usbIn -> "USB"
-                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "Bluetooth"
-                AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "phone speaker"
-                else -> "wired"
-            }
-            return "${d.productName} ($kind)"
-        }
+        fun name(d: AudioDeviceInfo) = label(d)
         Box {
             OutlinedButton({ open = true }, Modifier.fillMaxWidth(), enabled = !on) {
                 Text("$label: ${chosen?.let { name(it) } ?: "not selected"}")
