@@ -96,7 +96,7 @@ class MainActivity : ComponentActivity() {
         listOf(2, 4, 6, 7).forEach { change(it, 1f) }
     }
 
-    private fun setKaraoke(enable: Boolean) {
+    private fun applyKaraoke(enable: Boolean) {
         karaoke = enable
         if (on) { if (enable) am.abandonAudioFocusRequest(focus) else am.requestAudioFocus(focus) }
         if (!enable) return
@@ -231,7 +231,7 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun Live(s: FloatArray, source: String) {
-        Toggle("Karaoke mode (YouTube keeps playing)", karaoke) { setKaraoke(it) }
+        Toggle("Karaoke mode (YouTube keeps playing)", karaoke) { applyKaraoke(it) }
         Toggle("Mute speaker (recording continues)", mute) { mute = it; push() }
         OutlinedButton({ if (recorder.active) recorder.stop() else recorder.start(s[3].toInt()) },
             Modifier.fillMaxWidth(), enabled = on && s[3] > 0f) {
